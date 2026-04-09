@@ -1,0 +1,27 @@
+paths:
+  processed_catalog: data/processed/restaurants.parquet
+  raw_snapshot: null  # optional path to write raw parquet copy
+
+dataset:
+  huggingface_id: ManikaSaini/zomato-restaurant-recommendation
+  split: train
+
+filter:
+  max_shortlist_candidates: 40
+  min_rating_relax_enabled: false
+  min_rating_relax_delta: 0.5
+
+llm:
+  provider: groq
+  model: llama-3.3-70b-versatile  # confirm on https://console.groq.com/docs
+  temperature: 0.3
+  max_tokens: 2048
+  request_timeout_seconds: 60
+  prompt_version: v1
+  display_top_k: 5
+
+api:
+  cors_origins:
+    - http://127.0.0.1:3000
+    - http://localhost:3000
+    - "*"

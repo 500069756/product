@@ -1,0 +1,37 @@
+[project]
+name = "restaurant-rec"
+version = "0.1.0"
+description = "AI-powered restaurant recommendation — Phase 1 catalog ingest"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "datasets>=2.16.0",
+    "pandas>=2.0.0",
+    "pyarrow>=14.0.0",
+    "pyyaml>=6.0.0",
+    "pydantic>=2.0.0",
+    "groq>=0.4.0",
+    "python-dotenv>=1.0.0",
+    "fastapi>=0.100.0",
+    "uvicorn>=0.23.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+ingest-zomato = "restaurant_rec.phases.phase1.cli:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "groq: live Groq API calls (requires GROQ_API_KEY or XAI_API_KEY in .env / .evn)",
+]

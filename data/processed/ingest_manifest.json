@@ -1,0 +1,11 @@
+{
+  "rows_in": 51717,
+  "rows_out": 51717,
+  "dataset_id": "ManikaSaini/zomato-restaurant-recommendation",
+  "split": "train",
+  "package_version": "0.1.0",
+  "git_sha": null,
+  "timestamp_utc": "2026-04-05T17:23:30.654107+00:00",
+  "drop_counts": {},
+  "output": "data/processed/restaurants.parquet"
+}
