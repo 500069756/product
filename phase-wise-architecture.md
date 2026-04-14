@@ -2,8 +2,14 @@
 
 **Detailed build specification** for the Zomato-style recommendation service described in `problemstatement.md`. This revision adds sequence flows, interface contracts, configuration shapes, error semantics, and operational guidance beyond the summary-level plan.
 
-**Document version:** 2.3  
-**Aligned with:** problem statement v1.8 (localities, `budget_max_inr`, dual frontend `web/` + `web-next/`). All improvements.md have been successfully verified and integrated into backend/frontend layer. **Phase 3 LLM:** **Groq** (GroqCloud); API key in **`.env`** (see §Configuration reference).
+**Document version:** 2.4  
+**Aligned with:** problem statement v1.9 (localities dropdown, `budget_max_inr` numerical value, fixed LLM restaurant count). All improvements.md have been successfully verified and integrated into backend/frontend layer. **Phase 3 LLM:** **Groq** (GroqCloud); API key in **`.env`** (see §Configuration reference).
+
+**Recent Improvements (from improvements.md):**
+1. ✅ Location dropdown - Single locality selector populated from API
+2. ✅ Budget numerical value - Direct INR input instead of low/medium/high categories
+3. ✅ Fixed restaurant count - Always send top 10 restaurants to LLM, return top 5 recommendations
+4. ✅ Removed shortlist size from prompts - Simplified prompt structure
 
 ---
 
@@ -40,10 +46,11 @@ The system is a **read-heavy pipeline**: a **versioned offline catalog** (Phase 
 | Term | Meaning |
 |------|---------|
 | **Catalog** | Full set of cleaned restaurant rows in canonical schema. |
-| **Shortlist** | Subset of catalog rows after deterministic filters, capped at `filter.max_shortlist_candidates`. |
+| **Shortlist** | Subset of catalog rows after deterministic filters, **fixed at 10 restaurants** for LLM ranking. |
 | **Canonical schema** | Internal field names and types; stable across ingest, filter, prompt, and API. |
 | **Merge** | Join LLM output (`restaurant_id`, `rank`, `explanation`) with catalog rows for display numerics and labels. |
 | **Locality** | Fine-grained area string in the dataset; primary source for dropdown population. |
+| **Budget** | Numerical INR value for maximum cost for two people (direct input, no categories). |
 
 ---
 
@@ -128,7 +135,8 @@ dataset:
   split: train  # or as provided by dataset card
 
 filter:
-  max_shortlist_candidates: 40
+  # Fixed: Always send top 10 restaurants to LLM for ranking
+  max_shortlist_candidates: 10
   # Optional: relax min_rating step if shortlist < k
   # min_rating_relax_delta: 0.5
   # min_rating_relax_max_attempts: 1
@@ -140,6 +148,7 @@ llm:
   max_tokens: 2048
   request_timeout_seconds: 60
   prompt_version: v1
+  # Fixed: Always return top 5 recommendations
   display_top_k: 5
 
 api:
@@ -303,7 +312,8 @@ df = df[ cost_known(df) & (df.cost_for_two <= prefs.budget_max_inr) ]
 if df.empty: return FilterResult([], NO_BUDGET_MATCH)
 
 df = sort(df, by=[rating desc, votes desc])
-df = head(df, n=config.filter.max_shortlist_candidates)
+# Fixed: Always return top 10 restaurants for LLM ranking
+df = head(df, n=10)
 return FilterResult(df, null)
 ```
 
@@ -363,6 +373,8 @@ Phase 3 uses **Groq** (Groq LLM via **GroqCloud** / **Groq API**) for ranking, e
 
 ### 3.4 Example shortlist payload fragment (for prompt)
 
+**Fixed:** Always sends exactly 10 restaurants (or fewer if filter results are limited).
+
 ```json
 {
   "restaurants": [
@@ -374,6 +386,7 @@ Phase 3 uses **Groq** (Groq LLM via **GroqCloud** / **Groq API**) for ranking, e
       "cost_for_two": 1200,
       "locality": "Koramangala"
     }
+    // ... up to 10 restaurants total
   ],
   "task": "Return top 5 by fit. Output JSON only matching schema version v1."
 }
@@ -608,20 +621,328 @@ python scripts/ingest_zomato.py --config config.yaml
 
 ---
 
-## 15. Deployment strategy
+## 15. Deployment Strategy
 
-The system follows a split-hosting architecture to maximize the strengths of each platform.
+The system follows a **split-hosting architecture** to maximize the strengths of each platform, separating the compute-intensive recommendation engine from the high-performance user interface.
 
-### 15.1 Backend: Streamlit
-The core recommendation engine and API logic are deployed via **Streamlit**. This provides a managed Python environment capable of handling the in-memory catalog and Phase 2/3 processing.
+### 15.1 Deployment Architecture Overview
 
-- **Hosting**: Streamlit Community Cloud or managed Streamlit instance.
-- **Lifecycle**: The catalog is loaded into the Streamlit session state or global memory at initiation.
-- **Secrets**: `GROQ_API_KEY` is configured in the platform's secret management to ensure it is never exposed in the source code.
+| Component | Platform | Purpose |
+|-----------|----------|---------|
+| **Backend API** | Streamlit Cloud | FastAPI server with LLM integration |
+| **Frontend UI** | Vercel | Static HTML/JS frontend |
+| **LLM Service** | Groq Cloud | Restaurant ranking and explanations |
+| **Data Store** | Embedded | `restaurants.parquet` (51K restaurants) |
 
-### 15.2 Frontend: Vercel
-The **Next.js** high-performance frontend is deployed on **Vercel**.
+### 15.2 Deployment Architecture Diagram
 
-- **Hosting**: Vercel Edge Network.
-- **Integration**: Communicates with the Streamlit backend via a configured `NEXT_PUBLIC_API_URL` environment variable.
-- **Caching**: Leverages Vercel's caching layer for frequently requested locality lists and discovery endpoints to reduce backend load.
+```mermaid
+graph TD
+    subgraph Vercel_Cloud ["Frontend: Vercel"]
+        UI[Static HTML/JS App]
+        V_ENV[NEXT_PUBLIC_API_URL]
+    end
+
+    subgraph Streamlit_Cloud ["Backend: Streamlit"]
+        ST[FastAPI on Streamlit]
+        DATA[(restaurants.parquet)]
+        S_ENV[GROQ_API_KEY]
+    end
+
+    subgraph External_Services ["Managed Services"]
+        GRQ[Groq Cloud API]
+    end
+
+    User --> UI
+    UI -- "HTTPS / REST API" --> ST
+    ST -- "HTTPS / JSON" --> GRQ
+    ST -- "Local File" --> DATA
+```
+
+---
+
+## 16. Backend Deployment: Streamlit Cloud
+
+### 16.1 Why Streamlit Cloud?
+- **Free tier** for public repositories
+- **GitHub integration** for automatic deployments
+- **Python-native** environment (perfect for FastAPI + pandas)
+- **Secrets management** built-in
+- **Persistent** in-memory data across requests
+
+### 16.2 Repository Structure for Streamlit
+
+```
+repo/
+├── .streamlit/
+│   └── secrets.toml          # Secrets (not committed)
+├── src/
+│   └── restaurant_rec/       # Main package
+├── data/
+│   └── processed/
+│       └── restaurants.parquet  # Catalog data
+├── app.py                    # Streamlit entry point
+├── requirements.txt          # Python dependencies
+└── README.md
+```
+
+### 16.3 Streamlit Configuration
+
+**`.streamlit/config.toml`**:
+```toml
+[server]
+headless = true
+enableCORS = true
+enableXsrfProtection = false
+
+[browser]
+serverAddress = "0.0.0.0"
+serverPort = 8501
+```
+
+**`.streamlit/secrets.toml`** (local development):
+```toml
+GROQ_API_KEY = "your_groq_api_key_here"
+```
+
+**Streamlit Cloud Secrets** (production):
+- Go to Streamlit Cloud dashboard → App → Settings → Secrets
+- Add: `GROQ_API_KEY = your_groq_api_key_here`
+
+### 16.4 Backend Entry Point (app.py)
+
+```python
+"""Streamlit entry point that runs FastAPI server."""
+import streamlit as st
+import uvicorn
+from restaurant_rec.phases.phase4.app import create_app
+
+# Load secrets
+GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
+if GROQ_API_KEY:
+    import os
+    os.environ["GROQ_API_KEY"] = GROQ_API_KEY
+
+# Run FastAPI
+app = create_app()
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8501)
+```
+
+### 16.5 CORS Configuration for Vercel
+
+Update `config.yaml` to allow Vercel domain:
+
+```yaml
+api:
+  cors_origins:
+    - "https://your-app.vercel.app"
+    - "https://your-app-git-main-yourname.vercel.app"
+    - "http://localhost:3000"  # For local testing
+```
+
+### 16.6 Deployment Steps (Backend)
+
+1. **Push code to GitHub**
+   ```bash
+   git add .
+   git commit -m "Ready for Streamlit deployment"
+   git push origin main
+   ```
+
+2. **Connect to Streamlit Cloud**
+   - Go to [share.streamlit.io](https://share.streamlit.io)
+   - Sign in with GitHub
+   - Click "New app"
+   - Select repository, branch, and main file path (`app.py`)
+   - Click "Deploy"
+
+3. **Add Secrets**
+   - In Streamlit Cloud dashboard, go to app Settings → Secrets
+   - Add `GROQ_API_KEY`
+   - Restart the app
+
+4. **Get Public URL**
+   - App will be available at: `https://your-app-name.streamlit.app`
+   - Note this URL for frontend configuration
+
+---
+
+## 17. Frontend Deployment: Vercel
+
+### 17.1 Why Vercel?
+- **Free tier** with generous limits
+- **Global CDN** for fast static asset delivery
+- **Automatic HTTPS**
+- **GitHub integration** with preview deployments
+- **Edge network** for low latency
+
+### 17.2 Repository Structure for Vercel
+
+```
+repo/
+├── web/                      # Frontend directory
+│   ├── index.html           # Main HTML file
+│   ├── static/
+│   │   ├── css/
+│   │   │   └── style.css
+│   │   └── js/
+│   │       └── app.js
+│   └── vercel.json          # Vercel configuration
+├── vercel.json              # Root config (if needed)
+└── README.md
+```
+
+### 17.3 Vercel Configuration
+
+**`web/vercel.json`**:
+```json
+{
+  "version": 2,
+  "name": "restaurant-rec-frontend",
+  "builds": [
+    {
+      "src": "index.html",
+      "use": "@vercel/static"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/index.html"
+    }
+  ],
+  "env": {
+    "NEXT_PUBLIC_API_URL": "https://your-backend.streamlit.app"
+  }
+}
+```
+
+### 17.4 Frontend API Configuration
+
+Update `web/static/js/app.js` to use environment variable or hardcoded URL:
+
+```javascript
+// API Base URL - change this to your Streamlit backend URL
+const API_BASE_URL = "https://your-backend.streamlit.app";
+
+// Fetch localities
+fetch(`${API_BASE_URL}/api/v1/locations`)
+    .then(res => res.json())
+    .then(data => { ... });
+```
+
+### 17.5 Deployment Steps (Frontend)
+
+1. **Install Vercel CLI** (optional):
+   ```bash
+   npm i -g vercel
+   ```
+
+2. **Deploy via GitHub Integration** (Recommended):
+   - Push frontend code to GitHub
+   - Go to [vercel.com](https://vercel.com)
+   - Sign in with GitHub
+   - Click "Add New Project"
+   - Import your repository
+   - Set root directory to `web/`
+   - Framework preset: "Other" (static)
+   - Click "Deploy"
+
+3. **Configure Environment Variables**:
+   - In Vercel dashboard → Project → Settings → Environment Variables
+   - Add: `NEXT_PUBLIC_API_URL = https://your-backend.streamlit.app`
+   - Redeploy
+
+4. **Alternative: CLI Deployment**:
+   ```bash
+   cd web
+   vercel --prod
+   ```
+
+---
+
+## 18. Integration Checklist
+
+### 18.1 Pre-Deployment
+
+- [ ] Backend runs locally with `uvicorn`
+- [ ] Frontend connects to local backend successfully
+- [ ] All API endpoints tested (locations, recommend)
+- [ ] GROQ_API_KEY is valid and has quota
+- [ ] CORS origins configured for production domains
+
+### 18.2 Backend Deployment
+
+- [ ] GitHub repo is public (for Streamlit Cloud free tier)
+- [ ] `app.py` entry point configured
+- [ ] `requirements.txt` includes all dependencies
+- [ ] `restaurants.parquet` is in `data/processed/`
+- [ ] Secrets added in Streamlit Cloud dashboard
+- [ ] Backend URL is accessible and returns health check
+
+### 18.3 Frontend Deployment
+
+- [ ] API_BASE_URL updated to Streamlit backend URL
+- [ ] `vercel.json` configured correctly
+- [ ] Environment variable set in Vercel dashboard
+- [ ] Frontend loads without errors
+- [ ] Dropdown populates with localities
+- [ ] Recommendation request succeeds
+
+### 18.4 Post-Deployment Testing
+
+- [ ] Full user flow works end-to-end
+- [ ] Error handling works (empty results, API errors)
+- [ ] Performance is acceptable (< 3s for recommendations)
+- [ ] Mobile responsiveness verified
+
+---
+
+## 19. Troubleshooting
+
+### 19.1 CORS Errors
+
+**Symptom**: Frontend shows "Network Error" or CORS errors in console
+
+**Solution**:
+1. Check `config.yaml` cors_origins includes Vercel domain
+2. Verify Streamlit app is running (not sleeping)
+3. Check browser console for exact error message
+
+### 19.2 Streamlit App Sleeping
+
+**Symptom**: First request takes 30+ seconds
+
+**Solution**:
+- Streamlit Cloud free tier apps sleep after inactivity
+- Consider upgrading or using a keep-alive service
+- Add loading state in frontend to handle cold starts
+
+### 19.3 Groq API Errors
+
+**Symptom**: Recommendations return empty or error
+
+**Solution**:
+1. Check GROQ_API_KEY is set correctly in secrets
+2. Verify API key has available quota
+3. Check Streamlit logs for error details
+
+---
+
+## 20. Cost Estimates
+
+| Service | Tier | Cost | Notes |
+|---------|------|------|-------|
+| **Streamlit Cloud** | Free | $0 | Public repos only, sleeps after inactivity |
+| **Streamlit Cloud** | Teams | $25/mo | Private repos, always-on |
+| **Vercel** | Hobby | $0 | Generous limits for static sites |
+| **Vercel** | Pro | $20/mo | Team features, more bandwidth |
+| **Groq API** | Pay-as-you-go | ~$0.001-0.01/request | Depends on model and tokens |
+
+**Estimated Monthly Cost (Free Tier)**:
+- Streamlit Cloud: $0
+- Vercel: $0
+- Groq API: $0-5 (depending on usage)
+- **Total: $0-5/month**

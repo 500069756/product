@@ -1,33 +1,29 @@
 document.addEventListener('DOMContentLoaded', () => {
-    const locSelect = document.getElementById('location');
+    const locSelect = document.getElementById('locality');
     const form = document.getElementById('recommendation-form');
     const submitBtn = document.getElementById('submit-btn');
     const loader = document.getElementById('results-loader');
     const summaryBox = document.getElementById('results-summary');
     const grid = document.getElementById('results-grid');
 
-    // Fetch localities
-    fetch('/api/v1/localities')
+    // Fetch localities from locations endpoint
+    fetch('/api/v1/locations')
         .then(res => res.json())
         .then(data => {
             locSelect.innerHTML = '';
-            if (data.localities && data.localities.length > 0) {
-                const searchParams = new URLSearchParams(window.location.search);
-                const defaultLoc = searchParams.get('location') || '';
-                
+            if (data.locations && data.locations.length > 0) {
                 let defaultOption = document.createElement('option');
                 defaultOption.value = "";
                 defaultOption.text = "Select a locality...";
                 defaultOption.disabled = true;
-                if(!defaultLoc) defaultOption.selected = true;
+                defaultOption.selected = true;
                 locSelect.appendChild(defaultOption);
 
-                data.localities.forEach(loc => {
+                data.locations.forEach(loc => {
                     const option = document.createElement('option');
                     option.value = loc;
                     option.text = loc;
                     locSelect.appendChild(option);
-                    if(loc === defaultLoc) option.selected = true;
                 });
             } else {
                 locSelect.innerHTML = '<option value="">No localities found</option>';
@@ -50,14 +46,15 @@ document.addEventListener('DOMContentLoaded', () => {
         grid.innerHTML = '';
 
         const formData = new FormData(form);
-        const rawLoc = formData.get('location');
+        const locality = formData.get('locality');
         const rawCuisine = formData.get('cuisine');
         
         let cuisines = rawCuisine ? rawCuisine.split(',').map(s => s.trim()).filter(s => s.length > 0) : [];
         if (cuisines.length === 0) cuisines = ['Any'];
 
         const payload = {
-            location: rawLoc === null ? "" : rawLoc,
+            location: locality || "",
+            locality: locality || "",
             budget_max_inr: parseFloat(formData.get('budget_max_inr')),
             cuisine: cuisines,
             min_rating: parseFloat(formData.get('min_rating')),

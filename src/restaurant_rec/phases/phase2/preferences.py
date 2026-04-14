@@ -12,11 +12,20 @@ class UserPreferences(BaseModel):
     API / domain model for recommendation input (aligns with POST /api/v1/recommend).
     """
 
+    location: str = Field(min_length=1, max_length=200)
     locality: str = Field(min_length=1, max_length=200)
     budget_max_inr: float = Field(gt=0, le=50000)
     cuisine: list[str] = Field(min_length=1)
     min_rating: float = Field(ge=0, le=5)
     extras: str | None = Field(default=None, max_length=500)
+
+    @field_validator("location")
+    @classmethod
+    def strip_location(cls, v: str) -> str:
+        t = collapse_spaces(v)
+        if not t:
+            raise ValueError("location cannot be empty")
+        return t
 
     @field_validator("locality")
     @classmethod

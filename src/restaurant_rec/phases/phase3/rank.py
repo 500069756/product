@@ -14,7 +14,7 @@ from restaurant_rec.phases.phase3.parse import extract_json_object
 SYSTEM_RANK = """You are an expert restaurant recommender for India. You must only recommend restaurants whose id appears in the provided JSON list. Do not invent venues or ids.
 Respond with a single JSON object only (no markdown), with this exact shape:
 {"summary": "one short sentence", "recommendations": [{"restaurant_id": "<id from input>", "rank": 1, "explanation": "one sentence citing rating and cost from the data"}]}
-Use consecutive ranks starting at 1. Include at most the top {top_k} picks."""
+Use consecutive ranks starting at 1. Include at most the top 5 picks."""
 
 
 def shortlist_rows_for_prompt(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -40,11 +40,13 @@ def rank_shortlist_with_groq(
     llm: LlmConfig | None = None,
 ) -> LlmRecommendationResponse:
     cfg = llm or LlmConfig()
-    top_k = min(cfg.display_top_k, len(shortlist), 5)
-    restaurants = shortlist_rows_for_prompt(shortlist)
+    # Fixed amount: send top 10 restaurants to the model, return top 5
+    restaurants_to_send = shortlist.head(10)
+    top_k = min(5, len(restaurants_to_send))
+    restaurants = shortlist_rows_for_prompt(restaurants_to_send)
     payload = {
         "user_preferences": {
-            "location": prefs.location,
+            "locality": prefs.locality,
             "budget_max_inr": prefs.budget_max_inr,
             "cuisine": prefs.cuisine,
             "min_rating": prefs.min_rating,
@@ -54,7 +56,7 @@ def rank_shortlist_with_groq(
     }
     user_msg = json.dumps(payload, ensure_ascii=False)
     messages = [
-        {"role": "system", "content": SYSTEM_RANK.format(top_k=top_k)},
+        {"role": "system", "content": SYSTEM_RANK},
         {
             "role": "user",
             "content": user_msg

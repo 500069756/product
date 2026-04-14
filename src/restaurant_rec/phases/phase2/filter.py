@@ -16,6 +16,7 @@ from restaurant_rec.phases.phase2.preferences import UserPreferences
 
 
 class EmptyReason(StrEnum):
+    NO_LOCATION_MATCH = "NO_LOCATION_MATCH"
     NO_LOCALITY_MATCH = "NO_LOCALITY_MATCH"
     NO_CUISINE_MATCH = "NO_CUISINE_MATCH"
     NO_RATING_MATCH = "NO_RATING_MATCH"
@@ -96,16 +97,31 @@ def filter_restaurants(
     filter_config: FilterConfig | None = None,
 ) -> FilterResult:
     """
-    Apply location → cuisine → rating → budget, then sort by rating and votes.
-
-    Same catalog + prefs → same shortlist (no randomness).
+    Apply location (city) → locality → cuisine → rating → budget, then sort by rating and votes.
+    Returns top 10 restaurants for the LLM to rank.
     """
     cfg = filter_config or FilterConfig()
-    max_n = max(1, cfg.max_shortlist_candidates)
-    user_loc_keys = _user_locality_keys(prefs.locality)
+    # Fixed: return top 10 restaurants for LLM ranking
+    max_n = 10
 
-    loc_mask = catalog_df.apply(lambda r: _matches_locality(r, user_loc_keys), axis=1)
-    after_loc = catalog_df.loc[loc_mask]
+    # 1. Filter by City (Location)
+    if "city" in catalog_df.columns:
+        city_mask = catalog_df["city"].str.casefold() == prefs.location.casefold()
+        after_location = catalog_df.loc[city_mask]
+    else:
+        after_location = catalog_df
+
+    if after_location.empty:
+        return FilterResult(
+            shortlist=after_location,
+            empty_reason=EmptyReason.NO_LOCATION_MATCH,
+        )
+
+    # 2. Filter by Locality
+    user_loc_keys = _user_locality_keys(prefs.locality)
+    loc_mask = after_location.apply(lambda r: _matches_locality(r, user_loc_keys), axis=1)
+    after_loc = after_location.loc[loc_mask]
+    
     if after_loc.empty:
         return FilterResult(
             shortlist=after_loc,
@@ -160,3 +176,8 @@ def filter_restaurants(
         empty_reason=None,
         relax_applied=relax_applied,
     )
+
+
+def get_fixed_shortlist_size() -> int:
+    """Return the fixed number of restaurants to send to the LLM."""
+    return 10

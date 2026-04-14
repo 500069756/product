@@ -28,3 +28,12 @@ class LocalityResponse(BaseModel):
 
 class LocationResponse(BaseModel):
     locations: list[str] = Field(default_factory=list)
+
+class DatasetMetaResponse(BaseModel):
+    cities: list[str] = Field(default_factory=list)
+    localities_by_city: dict[str, list[str]] = Field(default_factory=dict)
+    cuisines: list[str] = Field(default_factory=list)
+    min_budget: float = 0.0
+    max_budget: float = 0.0
+    min_rating: float = 0.0
+    max_rating: float = 5.0
